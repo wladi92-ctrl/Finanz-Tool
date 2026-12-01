@@ -572,8 +572,9 @@ class _SyncSection extends ConsumerWidget {
           title: const Text('Sync-Ordner'),
           subtitle: Text(device.syncFolder ?? 'nicht eingerichtet – z. B. einen Ordner in OneDrive wählen'),
           onTap: () async {
-            final folder = await FilePicker.getDirectoryPath();
-            if (folder == null || !context.mounted) return;
+            final picked = await FilePicker.pickDirectory();
+            if (picked == null || !context.mounted) return;
+            final folder = picked.scheme == 'file' ? picked.toFilePath() : picked.toString();
             final password = await const SettingsScreen()._askPassword(context, confirmTwice: device.syncPassword == null);
             if (password == null) return;
             await controller.setSync(folder: folder, password: password, autoSync: true);
