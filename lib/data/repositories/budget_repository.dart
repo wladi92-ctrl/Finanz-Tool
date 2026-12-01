@@ -367,7 +367,7 @@ class BudgetRepository {
             name: sc.name,
             adjustments: [
               for (final d in deltas.where((d) => d.scenarioId == sc.id))
-                if (_adjustmentFromRow(d) case final a?) a,
+                ?_adjustmentFromRow(d),
             ],
           ),
       ],
@@ -1170,7 +1170,7 @@ class BudgetRepository {
         .get();
     return [
       for (final r in rows)
-        if (CsvMapping.fromJson(r.value) case final m?) m,
+        ?CsvMapping.fromJson(r.value),
     ];
   }
 

@@ -7,7 +7,6 @@ import '../../../data/providers.dart';
 import '../../../shared/widgets/charts.dart';
 import '../../../shared/widgets/common.dart';
 import '../../budget/domain/budget_calculator.dart';
-import '../../budget/domain/models.dart';
 
 /// Diagramme: Ausgaben nach Kategorie, freie Verfügung 12 Monate,
 /// Sparsaldo über Zeit, Tilgungsverlauf.
