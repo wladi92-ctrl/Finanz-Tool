@@ -75,12 +75,36 @@ jobs:
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts || true
       - run: flutter pub get
       - run: dart run build_runner build
-      # TODO(phase4): Release-Signatur mit festem Keystore aus GitHub-Secrets.
-      - run: flutter build apk --release
+      - name: Release-Signatur aus Secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::Keine Signatur-Secrets – APK wird mit Debug-Schlüssel signiert (Updates nur nach Deinstallation)."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+          {
+            echo "storeFile=upload-keystore.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyPassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=finanztool"
+          } > android/key.properties
+      - run: flutter build apk --release --build-number=${{ github.run_number }}
+      - run: flutter build appbundle --release --build-number=${{ github.run_number }}
+      - name: Signatur prüfen
+        run: |
+          APKSIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          $APKSIGNER verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep -i "SHA-256" | head -1
+      - run: rm -f android/app/upload-keystore.jks android/key.properties
+        if: always()
       - uses: actions/upload-artifact@v4
         with:
-          name: finanztool-android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: finanztool-android
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
 
   windows:
     name: Windows-Build
@@ -99,8 +123,18 @@ jobs:
         run: flutter create --platforms=windows --org de.finanztool --project-name finanztool .
       - run: flutter pub get
       - run: dart run build_runner build
-      - run: flutter build windows --release
+      - run: flutter build windows --release --build-number=${{ github.run_number }}
+      - name: Installer bauen (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version.${{ github.run_number }}" windows\installer.iss
       - uses: actions/upload-artifact@v4
         with:
-          name: finanztool-windows
+          name: finanztool-windows-setup
+          path: build/installer/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finanztool-windows-portable
           path: build/windows/x64/runner/Release/

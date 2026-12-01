@@ -1,5 +1,6 @@
 package de.finanztool.finanztool
 
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 
-class MainActivity : FlutterActivity()
+// FragmentActivity wird für die Biometrie-Abfrage (local_auth) benötigt.
+class MainActivity : FlutterFragmentActivity()

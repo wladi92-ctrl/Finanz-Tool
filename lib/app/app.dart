@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWid
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/providers.dart';
+import '../features/security/presentation/app_lock.dart';
 import 'shell.dart';
 
 class FinanzApp extends ConsumerWidget {
@@ -32,7 +33,7 @@ class FinanzApp extends ConsumerWidget {
       themeMode: themeMode,
       theme: ThemeData(colorSchemeSeed: seed, brightness: Brightness.light),
       darkTheme: ThemeData(colorSchemeSeed: seed, brightness: Brightness.dark),
-      home: const AppShell(),
+      home: const AppLockGate(child: AppShell()),
     );
   }
 }
