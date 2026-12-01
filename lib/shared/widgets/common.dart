@@ -242,3 +242,62 @@ class KeyFigure extends StatelessWidget {
     );
   }
 }
+
+/// „3,99“ -> 399 Basispunkte. Leere Eingabe -> null.
+int? parsePercentBp(String text) {
+  if (text.trim().isEmpty) return null;
+  final value = Money.tryParse(text.replaceAll('%', ''));
+  return value?.cents;
+}
+
+String percentInputText(int? bp) => bp == null ? '' : Money(bp).format(withSymbol: false);
+
+/// Optionales Prozentfeld mit zwei Nachkommastellen.
+class PercentField extends StatelessWidget {
+  const PercentField({super.key, required this.controller, required this.label});
+
+  final TextEditingController controller;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: controller,
+      decoration: InputDecoration(labelText: label, suffixText: '%'),
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      validator: (text) {
+        if ((text ?? '').trim().isEmpty) return null;
+        final bp = parsePercentBp(text!);
+        if (bp == null || bp < 0 || bp > 10000) return 'Ungültiger Prozentsatz';
+        return null;
+      },
+    );
+  }
+}
+
+/// Fortschrittsbalken mit Beschriftung.
+class ProgressLine extends StatelessWidget {
+  const ProgressLine({super.key, required this.value, required this.label});
+
+  /// 0..1
+  final double value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(value: value < 0 ? 0.0 : (value > 1 ? 1.0 : value), minHeight: 8),
+        ),
+        const SizedBox(height: 4),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    );
+  }
+}
+
+/// Anteil a/b für Fortschrittsanzeigen (nur Darstellung, keine Geldrechnung).
+double ratio(Money part, Money total) => total.cents <= 0 ? 0 : part.cents / total.cents;

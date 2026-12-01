@@ -7,6 +7,7 @@ class MatrixCell {
   const MatrixCell({
     required this.month,
     required this.amount,
+    required this.ruleAmount,
     required this.isOverride,
     required this.isDue,
     required this.noteCount,
@@ -14,6 +15,9 @@ class MatrixCell {
 
   final YearMonth month;
   final Money amount;
+
+  /// Betrag laut Grundregel (ohne Override).
+  final Money ruleAmount;
   final bool isOverride;
   final bool isDue;
   final int noteCount;
@@ -66,6 +70,7 @@ BudgetMatrix buildMatrix(BudgetCalculator calc, YearMonth from, int count) {
             MatrixCell(
               month: m,
               amount: calc.positionAmount(p, m),
+              ruleAmount: calc.ruleAmount(p, m),
               isOverride: calc.isOverridden(p, m),
               isDue: p.schedule.isDue(m),
               noteCount: noteCounts['${p.id}|${m.index}'] ?? 0,

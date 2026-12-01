@@ -5,25 +5,35 @@ import '../data/providers.dart';
 import '../features/budget/presentation/matrix_screen.dart';
 import '../features/budget/presentation/positions_screen.dart';
 import '../features/dashboard/presentation/dashboard_screen.dart';
+import '../features/debts/presentation/debts_screen.dart';
 import '../features/income/presentation/income_screen.dart';
 import '../features/onboarding/presentation/onboarding_screen.dart';
+import '../features/savings/presentation/savings_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
+import '../features/split/presentation/settlement_screen.dart';
 import '../shared/widgets/common.dart';
 
 class _Destination {
-  const _Destination(this.label, this.icon, this.selectedIcon);
+  const _Destination(this.label, this.icon, this.selectedIcon, this.builder);
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+  final Widget Function() builder;
 }
 
-const _destinations = [
-  _Destination('Übersicht', Icons.dashboard_outlined, Icons.dashboard),
-  _Destination('Matrix', Icons.table_chart_outlined, Icons.table_chart),
-  _Destination('Positionen', Icons.list_alt_outlined, Icons.list_alt),
-  _Destination('Einkommen', Icons.payments_outlined, Icons.payments),
-  _Destination('Einstellungen', Icons.settings_outlined, Icons.settings),
+final _destinations = [
+  _Destination('Übersicht', Icons.dashboard_outlined, Icons.dashboard, () => const DashboardScreen()),
+  _Destination('Matrix', Icons.table_chart_outlined, Icons.table_chart, () => const MatrixScreen()),
+  _Destination('Ausgleich', Icons.compare_arrows_outlined, Icons.compare_arrows, () => const SettlementScreen()),
+  _Destination('Schulden', Icons.credit_card_outlined, Icons.credit_card, () => const DebtsScreen()),
+  _Destination('Sparen', Icons.savings_outlined, Icons.savings, () => const SavingsScreen()),
+  _Destination('Positionen', Icons.list_alt_outlined, Icons.list_alt, () => const PositionsScreen()),
+  _Destination('Einkommen', Icons.payments_outlined, Icons.payments, () => const IncomeScreen()),
+  _Destination('Einstellungen', Icons.settings_outlined, Icons.settings, () => const SettingsScreen()),
 ];
+
+/// Auf dem Handy: die ersten vier direkt, der Rest unter „Mehr“.
+const _mobileDirect = 4;
 
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
@@ -35,14 +45,6 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   int _index = 0;
 
-  Widget _page() => switch (_index) {
-        0 => const DashboardScreen(),
-        1 => const MatrixScreen(),
-        2 => const PositionsScreen(),
-        3 => const IncomeScreen(),
-        _ => const SettingsScreen(),
-      };
-
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(budgetDataProvider);
@@ -50,13 +52,13 @@ class _AppShellState extends ConsumerState<AppShell> {
       value: async,
       builder: (data) {
         if (data.persons.isEmpty) return const OnboardingScreen();
-        final body = Column(
-          children: [
-            if (data.hasDemoData) const _DemoBanner(),
-            Expanded(child: _page()),
-          ],
-        );
         final wide = MediaQuery.sizeOf(context).width >= 840;
+        Widget body(Widget page) => Column(
+              children: [
+                if (data.hasDemoData) const _DemoBanner(),
+                Expanded(child: page),
+              ],
+            );
         if (wide) {
           return Scaffold(
             body: Row(
@@ -65,6 +67,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   selectedIndex: _index,
                   onDestinationSelected: (i) => setState(() => _index = i),
                   labelType: NavigationRailLabelType.all,
+                  scrollable: true,
                   destinations: [
                     for (final d in _destinations)
                       NavigationRailDestination(
@@ -75,23 +78,47 @@ class _AppShellState extends ConsumerState<AppShell> {
                   ],
                 ),
                 const VerticalDivider(width: 1),
-                Expanded(child: body),
+                Expanded(child: body(_destinations[_index].builder())),
               ],
             ),
           );
         }
+        final mobileIndex = _index < _mobileDirect ? _index : _mobileDirect;
         return Scaffold(
-          body: body,
+          body: body(_index < _mobileDirect ? _destinations[_index].builder() : const _MoreScreen()),
           bottomNavigationBar: NavigationBar(
-            selectedIndex: _index,
+            selectedIndex: mobileIndex,
             onDestinationSelected: (i) => setState(() => _index = i),
             destinations: [
-              for (final d in _destinations)
+              for (final d in _destinations.take(_mobileDirect))
                 NavigationDestination(icon: Icon(d.icon), selectedIcon: Icon(d.selectedIcon), label: d.label),
+              const NavigationDestination(icon: Icon(Icons.more_horiz), label: 'Mehr'),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+class _MoreScreen extends StatelessWidget {
+  const _MoreScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Mehr')),
+      body: ListView(
+        children: [
+          for (final d in _destinations.skip(_mobileDirect))
+            ListTile(
+              leading: Icon(d.icon),
+              title: Text(d.label),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => d.builder())),
+            ),
+        ],
+      ),
     );
   }
 }

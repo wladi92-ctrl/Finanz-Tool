@@ -72,8 +72,9 @@ class _CellDialogState extends ConsumerState<_CellDialog> {
   @override
   Widget build(BuildContext context) {
     final month = widget.cell.month;
-    final rule = widget.position.scheduledAmount(month);
-    final due = widget.position.schedule.isDue(month);
+    final rule = widget.cell.ruleAmount;
+    final due = !rule.isZero || widget.cell.isDue;
+    final source = widget.position.source;
     // Notizen live aus dem Provider, damit neue sofort erscheinen.
     final allNotes = switch (ref.watch(budgetDataProvider)) {
       AsyncData(:final value) => value.notes,
@@ -96,6 +97,11 @@ class _CellDialogState extends ConsumerState<_CellDialog> {
                 Text(due
                     ? 'Grundregel: ${rule.format()}'
                     : 'Grundregel: in diesem Monat nicht fällig'),
+                if (source == PositionSource.debt)
+                  const Text('Tilgungsrate: Wert wird in den Tilgungsplan übernommen, 0 = Pause. '
+                      'Mehr als die Restschuld wird nie geplant.'),
+                if (source == PositionSource.savings)
+                  const Text('Sparrate: Wert gilt direkt im Sparplan dieses Topfs.'),
                 if (widget.cell.isOverride)
                   const Padding(
                     padding: EdgeInsets.only(top: 4),

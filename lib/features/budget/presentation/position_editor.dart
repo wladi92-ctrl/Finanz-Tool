@@ -51,6 +51,9 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
 
   List<Person> get _persons => widget.data.persons;
 
+  bool get _derived => (widget.position?.source ?? PositionSource.manual) != PositionSource.manual &&
+      (widget.position?.source ?? PositionSource.manual) != PositionSource.gifts;
+
   @override
   void initState() {
     super.initState();
@@ -135,7 +138,9 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
       setState(() => _error = 'Ende liegt vor dem Start.');
       return;
     }
-    await ref.read(budgetRepositoryProvider).savePosition(PositionDraft(
+    final source = widget.position?.source ?? PositionSource.manual;
+    await ref.read(budgetRepositoryProvider).savePosition(
+        PositionDraft(
           id: widget.position?.id,
           name: _name.text,
           categoryId: _categoryId,
@@ -144,11 +149,12 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
           start: _start,
           end: _end,
           customMonths: _customMonths,
-          baseAmount: Money.tryParse(_amount.text)!,
+          baseAmount: Money.tryParse(_amount.text) ?? widget.position!.baseAmount,
           split: split,
           smoothSplit: _smooth && (_interval == IntervalType.quarterly || _interval == IntervalType.yearly),
           amountChanges: _changes,
-        ));
+        ),
+        source: source);
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -202,7 +208,7 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
       appBar: AppBar(
         title: Text(isNew ? 'Neue Position' : 'Position bearbeiten'),
         actions: [
-          if (!isNew)
+          if (!isNew && !_derived)
             IconButton(tooltip: 'Löschen', icon: const Icon(Icons.delete_outline), onPressed: _delete),
           TextButton(onPressed: _save, child: const Text('Speichern')),
         ],
@@ -229,8 +235,22 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
               onChanged: (v) => setState(() => _categoryId = v),
             ),
             const SizedBox(height: 12),
-            MoneyField(controller: _amount, label: 'Betrag (Grundregel)', allowNegative: true),
-            const SizedBox(height: 12),
+            if (_derived)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  widget.position!.source == PositionSource.debt
+                      ? 'Betrag und Rhythmus kommen aus dem Tilgungsplan (Bereich „Schulden“). '
+                          'Hier nur Name, Kategorie, Zahler und Aufteilung.'
+                      : 'Betrag und Rhythmus kommen aus den Sparphasen (Bereich „Sparen“). '
+                          'Hier nur Name, Kategorie, Zahler und Aufteilung.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              )
+            else ...[
+              MoneyField(controller: _amount, label: 'Betrag (Grundregel)', allowNegative: true),
+              const SizedBox(height: 12),
+            ],
             DropdownButtonFormField<String>(
               initialValue: widget.data.personById(_payerId)?.id,
               decoration: const InputDecoration(labelText: 'Zahler (von wessen Konto)'),
@@ -240,6 +260,7 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
               validator: (v) => v == null ? 'Bitte Zahler wählen' : null,
               onChanged: (v) => setState(() => _payerId = v ?? _payerId),
             ),
+            if (!_derived) ...[
             const SizedBox(height: 24),
             Text('Intervall', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
@@ -289,6 +310,7 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
                 ],
               ),
             ],
+            ],
             const SizedBox(height: 24),
             Text('Aufteilung', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 8),
@@ -312,6 +334,7 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
                     'Bei der Verrechnung zwischen den Personen wird der Anteil gleichmäßig '
                     'auf die Monate der Periode verteilt. Das Budget belastet weiter den Fälligkeitsmonat.'),
               ),
+            if (!_derived) ...[
             const SizedBox(height: 24),
             Row(
               children: [
@@ -337,6 +360,7 @@ class _PositionEditorState extends ConsumerState<PositionEditor> {
                   ],
                 ),
               ),
+            ],
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 16),

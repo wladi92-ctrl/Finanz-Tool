@@ -1,6 +1,9 @@
 import '../../../core/money/money.dart';
 import '../../../core/time/year_month.dart';
+import '../../debts/domain/debt.dart';
+import '../../savings/domain/savings.dart';
 import '../../split/domain/settlement.dart';
+import '../../split/domain/settlement_record.dart';
 import '../../split/domain/split.dart';
 import 'models.dart';
 
@@ -13,6 +16,7 @@ class PersonMonth {
     required this.income,
     required this.share,
     required this.paid,
+    this.funding = Money.zero,
   });
 
   final String personId;
@@ -25,8 +29,12 @@ class PersonMonth {
   /// anteilig je Monat).
   final Money paid;
 
-  /// Freie Verfügung dieser Person = Einkommen − eigener Anteil.
-  Money get free => income - share;
+  /// Anteil an Entnahmen aus Spartöpfen, die Budgetkosten decken
+  /// (z. B. Schlussrate aus der Rücklage).
+  final Money funding;
+
+  /// Freie Verfügung dieser Person = Einkommen + Entnahmen − eigener Anteil.
+  Money get free => income + funding - share;
 
   /// Positiv: bekommt Ausgleich. Negativ: schuldet Ausgleich.
   Money get balance => paid - share;
@@ -40,6 +48,7 @@ class MonthSummary {
     required this.status,
     required this.perPerson,
     required this.transfers,
+    this.savingsFunding = Money.zero,
   });
 
   final YearMonth month;
@@ -49,8 +58,11 @@ class MonthSummary {
   final Map<String, PersonMonth> perPerson;
   final List<Transfer> transfers;
 
-  /// Freie Verfügung des Haushalts = Einkommen − Ausgaben.
-  Money get free => income - expenses;
+  /// Entnahmen aus Spartöpfen, die mit einer Budgetzahlung verknüpft sind.
+  final Money savingsFunding;
+
+  /// Freie Verfügung des Haushalts = Einkommen + verknüpfte Entnahmen − Ausgaben.
+  Money get free => income + savingsFunding - expenses;
 }
 
 /// Gesamte Monatsrechnung. Reine Funktion der Daten, keine UI-Logik.
@@ -59,10 +71,48 @@ class BudgetCalculator {
 
   final BudgetData data;
 
-  /// Tatsächlicher Betrag der Position im Monat (Override > Grundregel).
+  final Map<String, DebtPlan> _debtPlans = {};
+  final Map<String, PotPlan> _potPlans = {};
+
+  // ------------------------------------------------------------ Positionen
+
+  /// Tatsächlicher Betrag der Position im Monat. Bei Schulden aus dem
+  /// Tilgungsplan, bei Sparen aus Phasen bzw. Override – jeweils eine Quelle.
   Money positionAmount(Position position, YearMonth month) {
+    switch (position.source) {
+      case PositionSource.debt:
+        final debt = data.debtForPosition(position.id);
+        if (debt != null) return debtPlan(debt).paymentIn(month);
+      case PositionSource.savings:
+        final pot = data.potForPosition(position.id);
+        if (pot != null) return savingsRate(pot, month);
+      case PositionSource.manual:
+      case PositionSource.gifts:
+        // TODO(phase3): Geschenke – max(Platzhalter, Summe der Anlässe).
+        break;
+    }
     final override = position.overrides[month];
     if (override != null) return override;
+    if (!position.schedule.isDue(month)) return Money.zero;
+    return position.scheduledAmount(month);
+  }
+
+  /// Betrag laut Grundregel, ohne Override dieses Monats.
+  Money ruleAmount(Position position, YearMonth month) {
+    switch (position.source) {
+      case PositionSource.debt:
+        final debt = data.debtForPosition(position.id);
+        if (debt != null) {
+          if (month < debt.startMonth) return Money.zero;
+          return debt.rateAt(month);
+        }
+      case PositionSource.savings:
+        final pot = data.potForPosition(position.id);
+        if (pot != null) return month < pot.startMonth ? Money.zero : pot.phaseRate(month);
+      case PositionSource.manual:
+      case PositionSource.gifts:
+        break;
+    }
     if (!position.schedule.isDue(month)) return Money.zero;
     return position.scheduledAmount(month);
   }
@@ -74,7 +124,7 @@ class BudgetCalculator {
   /// Bei geglätteten Quartals-/Jahreskosten der Monatsanteil der Periode.
   Money settlementAmount(Position position, YearMonth month) {
     final period = position.schedule.periodMonths;
-    if (!position.smoothSplit || period == null) {
+    if (!position.smoothSplit || period == null || position.source != PositionSource.manual) {
       return positionAmount(position, month);
     }
     var result = Money.zero;
@@ -90,6 +140,73 @@ class BudgetCalculator {
     }
     return result;
   }
+
+  // --------------------------------------------------------------- Schulden
+
+  DebtPlan debtPlan(Debt debt) => _debtPlans.putIfAbsent(debt.id, () {
+        final position = data.positionById(debt.positionId);
+        return computeDebtPlan(debt, position?.overrides ?? const {});
+      });
+
+  // ----------------------------------------------------------------- Sparen
+
+  /// Sparrate des Topfs im Monat: Override der Budgetposition, sonst Phase.
+  Money savingsRate(SavingsPot pot, YearMonth month) {
+    if (month < pot.startMonth) return Money.zero;
+    final position = data.positionById(pot.positionId);
+    final override = position?.overrides[month];
+    if (override != null) return override;
+    return pot.phaseRate(month);
+  }
+
+  Money withdrawalAmount(Withdrawal w) {
+    final debt = data.debtById(w.debtId);
+    if (debt == null) return w.amount;
+    return debtPlan(debt).balloonPayment ?? w.amount;
+  }
+
+  YearMonth withdrawalMonth(Withdrawal w) {
+    final debt = data.debtById(w.debtId);
+    return debt?.balloonMonth ?? w.month;
+  }
+
+  YearMonth get planningEnd {
+    final now = YearMonth.fromDate(DateTime.now());
+    return now.addMonths(data.settings.horizonYears * 12);
+  }
+
+  PotPlan potPlan(SavingsPot pot, {YearMonth? until}) {
+    final end = until ?? planningEnd;
+    final cached = _potPlans[pot.id];
+    if (cached != null && cached.months.isNotEmpty && cached.months.last.month >= end) {
+      return cached;
+    }
+    final plan = computePotPlan(
+      pot,
+      until: end,
+      contribution: (m) => savingsRate(pot, m),
+      withdrawalAmount: withdrawalAmount,
+      withdrawalMonth: withdrawalMonth,
+    );
+    _potPlans[pot.id] = plan;
+    return plan;
+  }
+
+  /// Entnahmen in [month], die eine Schlussrate im Budget decken – je Schuld.
+  Map<String, Money> _fundingByDebt(YearMonth month) {
+    final result = <String, Money>{};
+    for (final pot in data.pots) {
+      for (final w in pot.withdrawals) {
+        final debtId = w.debtId;
+        if (debtId == null || data.debtById(debtId) == null) continue;
+        if (withdrawalMonth(w) != month) continue;
+        result[debtId] = (result[debtId] ?? Money.zero) + withdrawalAmount(w);
+      }
+    }
+    return result;
+  }
+
+  // ---------------------------------------------------------------- Einkommen
 
   Money incomeOf(String personId, YearMonth month) {
     var total = Money.zero;
@@ -123,11 +240,14 @@ class BudgetCalculator {
     return MonthStatus.ok;
   }
 
+  // ----------------------------------------------------------------- Monat
+
   MonthSummary summarize(YearMonth month) {
     final ids = data.personIds;
     final restId = data.restCentPersonId;
     final shares = {for (final id in ids) id: Money.zero};
     final paid = {for (final id in ids) id: Money.zero};
+    final funding = {for (final id in ids) id: Money.zero};
     var expenses = Money.zero;
 
     for (final position in data.positions) {
@@ -151,6 +271,23 @@ class BudgetCalculator {
       }
     }
 
+    var savingsFunding = Money.zero;
+    for (final entry in _fundingByDebt(month).entries) {
+      savingsFunding += entry.value;
+      final position = data.positionById(data.debtById(entry.key)?.positionId);
+      if (position == null || ids.isEmpty) continue;
+      final split = computeShares(
+        rule: position.split,
+        amount: entry.value,
+        personIds: ids,
+        payerId: position.payerId,
+        restPersonId: restId,
+      );
+      for (final e in split.entries) {
+        if (funding.containsKey(e.key)) funding[e.key] = funding[e.key]! + e.value;
+      }
+    }
+
     final perPerson = {
       for (final id in ids)
         id: PersonMonth(
@@ -158,6 +295,7 @@ class BudgetCalculator {
           income: incomeOf(id, month),
           share: shares[id]!,
           paid: paid[id]!,
+          funding: funding[id]!,
         ),
     };
     final income = householdIncome(month);
@@ -165,7 +303,8 @@ class BudgetCalculator {
       month: month,
       income: income,
       expenses: expenses,
-      status: statusFor(income - expenses),
+      savingsFunding: savingsFunding,
+      status: statusFor(income + savingsFunding - expenses),
       perPerson: perPerson,
       transfers: settle({for (final e in perPerson.entries) e.key: e.value.balance}, ids),
     );
@@ -173,4 +312,10 @@ class BudgetCalculator {
 
   List<MonthSummary> range(YearMonth from, int count) =>
       [for (var i = 0; i < count; i++) summarize(from.addMonths(i))];
+
+  MonthSettlement settlementFor(YearMonth month) => MonthSettlement(
+        month: month,
+        transfers: summarize(month).transfers,
+        records: [for (final r in data.settlements) if (r.month == month) r],
+      );
 }

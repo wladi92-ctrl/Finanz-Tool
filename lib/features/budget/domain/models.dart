@@ -1,7 +1,10 @@
 import '../../../core/domain/amount_change.dart';
 import '../../../core/money/money.dart';
 import '../../../core/time/year_month.dart';
+import '../../debts/domain/debt.dart';
 import '../../income/domain/income.dart';
+import '../../savings/domain/savings.dart';
+import '../../split/domain/settlement_record.dart';
 import 'schedule.dart';
 
 class Person {
@@ -22,10 +25,10 @@ class Category {
 enum PositionSource {
   manual,
 
-  /// TODO(phase2): Betrag aus dem Tilgungsplan.
+  /// Betrag aus dem Tilgungsplan der verknüpften Schuld.
   debt,
 
-  /// TODO(phase2): Sparrate aus den Sparphasen.
+  /// Sparrate aus den Sparphasen des verknüpften Topfs.
   savings,
 
   /// TODO(phase3): Platzhalter bzw. Summe der Geschenk-Anlässe.
@@ -150,6 +153,9 @@ class BudgetData {
     this.incomes = const [],
     this.specialPayments = const [],
     this.notes = const [],
+    this.debts = const [],
+    this.pots = const [],
+    this.settlements = const [],
     this.settings = const BudgetSettings(),
     this.hasDemoData = false,
   });
@@ -160,12 +166,43 @@ class BudgetData {
   final List<IncomeStream> incomes;
   final List<SpecialPayment> specialPayments;
   final List<MonthNote> notes;
+  final List<Debt> debts;
+  final List<SavingsPot> pots;
+  final List<SettlementRecord> settlements;
   final BudgetSettings settings;
   final bool hasDemoData;
 
   Person? personById(String? id) {
     for (final p in persons) {
       if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  Position? positionById(String? id) {
+    for (final p in positions) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  Debt? debtById(String? id) {
+    for (final d in debts) {
+      if (d.id == id) return d;
+    }
+    return null;
+  }
+
+  Debt? debtForPosition(String positionId) {
+    for (final d in debts) {
+      if (d.positionId == positionId) return d;
+    }
+    return null;
+  }
+
+  SavingsPot? potForPosition(String positionId) {
+    for (final p in pots) {
+      if (p.positionId == positionId) return p;
     }
     return null;
   }

@@ -5,6 +5,7 @@ import '../../core/time/year_month.dart';
 import '../../data/repositories/budget_repository.dart';
 import '../budget/domain/models.dart';
 import '../budget/domain/schedule.dart';
+import '../savings/domain/savings.dart';
 
 /// Synthetischer Demo-Datensatz. Alle Datensätze sind als Demo markiert und
 /// lassen sich über [BudgetRepository.deleteDemoData] rückstandslos löschen.
@@ -90,6 +91,85 @@ class DemoData {
       final handy = await pos('Handy (Demo)', 'Kommunikation', 25, b,
           split: SplitRule(type: SplitType.single, shares: {b: 0}));
       await repo.setOverride(handy, now.addMonths(2), Money.euros(89), demo: true);
+      // Kredit mit Zins und Schlussrate, Schlussrate wird aus der Rücklage bezahlt.
+      final autoKredit = await repo.saveDebt(
+        DebtDraft(
+          name: 'Autokredit (Demo)',
+          categoryId: cat('Kredite'),
+          payerId: a,
+          split: SplitRule(type: SplitType.single, shares: {a: 0}),
+          principal: Money.euros(18000),
+          startMonth: now.addMonths(-10),
+          rate: Money.euros(240),
+          interestBp: 449,
+          balloon: Money.euros(11350),
+          balloonMonth: now.addMonths(26),
+        ),
+        demo: true,
+      );
+      await repo.saveDebt(
+        DebtDraft(
+          name: 'Ratenkauf Möbel (Demo)',
+          categoryId: cat('Kredite'),
+          payerId: b,
+          split: const SplitRule(type: SplitType.equal),
+          principal: Money.euros(1800),
+          startMonth: now.addMonths(-3),
+          rate: Money.euros(150),
+        ),
+        demo: true,
+      );
+
+      final ruecklage = await repo.savePot(
+        PotDraft(
+          name: 'Rücklage (Demo)',
+          categoryId: cat('Sparen'),
+          payerId: a,
+          split: SplitRule(type: SplitType.single, shares: {a: 0}),
+          startBalance: Money.euros(3500),
+          startMonth: now,
+          phases: [
+            SavingsPhase(id: newId(), from: now, to: now.addMonths(11), rate: Money.euros(250)),
+            SavingsPhase(id: newId(), from: now.addMonths(12), rate: Money.euros(350)),
+          ],
+        ),
+        demo: true,
+      );
+      await repo.saveWithdrawal(
+        potId: ruecklage,
+        date: now.addMonths(26).firstDay,
+        amount: Money.euros(11350),
+        note: 'Schlussrate Autokredit',
+        debtId: autoKredit,
+        demo: true,
+      );
+      final haus = await repo.savePot(
+        PotDraft(
+          name: 'Haus (Demo)',
+          categoryId: cat('Sparen'),
+          payerId: a,
+          split: SplitRule(type: SplitType.percent, shares: {a: 5000, b: 5000}),
+          startBalance: Money.euros(12000),
+          startMonth: now,
+          returnBp: 250,
+          phases: [SavingsPhase(id: newId(), from: now, rate: Money.euros(400))],
+        ),
+        demo: true,
+      );
+      await repo.saveGoal(
+        potId: haus,
+        target: Money.euros(60000),
+        date: now.addMonths(96).firstDay,
+        demo: true,
+      );
+      await repo.saveWithdrawal(
+        potId: haus,
+        date: now.addMonths(7).firstDay,
+        amount: Money.euros(2500),
+        note: 'Urlaub (Demo)',
+        demo: true,
+      );
+
       await repo.saveNote(
         positionId: handy,
         month: now.addMonths(2),

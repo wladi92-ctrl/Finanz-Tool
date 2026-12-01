@@ -36,6 +36,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   final List<TextEditingController> _incomes = [TextEditingController(), TextEditingController()];
   int _selfIndex = 0;
   final List<OnboardingCost> _costs = [];
+  final List<OnboardingDebt> _debts = [];
+  final List<OnboardingPot> _pots = [];
 
   @override
   void dispose() {
@@ -75,6 +77,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         ],
         incomeStart: YearMonth.fromDate(today),
         costs: _costs,
+        debts: _debts,
+        pots: _pots,
       ));
     } catch (e) {
       if (mounted) {
@@ -209,6 +213,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         _incomes.removeAt(i);
                         if (_selfIndex >= _names.length) _selfIndex = 0;
                         _costs.removeWhere((c) => c.payerIndex >= _names.length);
+                        _debts.removeWhere((c) => c.payerIndex >= _names.length);
+                        _pots.removeWhere((c) => c.payerIndex >= _names.length);
                       }),
                     ),
                 ],
@@ -309,13 +315,67 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Widget _laterStep(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.all(24),
-      // TODO(phase2): Schulden und Sparkonten direkt im Onboarding erfassen.
-      child: Text(
-        'Schulden/Kredite und Sparkonten werden mit Phase 2 ergänzt. '
-        'Bis dahin kannst du Raten als normale Positionen anlegen.',
-      ),
+    final today = ref.read(todayProvider);
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        const Text('Schulden/Kredite und Sparkonten (optional). Details wie Sondertilgungen, '
+            'Sparphasen und Ziele später unter „Schulden“ bzw. „Sparen“.'),
+        const SizedBox(height: 16),
+        Text('Schulden', style: Theme.of(context).textTheme.titleSmall),
+        for (final d in _debts)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(d.name),
+            subtitle: Text('offen ${d.open.format()} · Rate ${d.rate.format()} ab ${d.firstRate.shortLabel}'),
+            trailing: IconButton(
+              tooltip: 'Entfernen',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () => setState(() => _debts.remove(d)),
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () async {
+              final debt = await showDialog<OnboardingDebt>(
+                context: context,
+                builder: (_) => _DebtDialog(personNames: _personNames, today: today),
+              );
+              if (debt != null && mounted) setState(() => _debts.add(debt));
+            },
+            icon: const Icon(Icons.add),
+            label: const Text('Schuld hinzufügen'),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text('Sparkonten', style: Theme.of(context).textTheme.titleSmall),
+        for (final p in _pots)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(p.name),
+            subtitle: Text('Stand ${p.balance.format()} · Rate ${p.rate.format()}/Monat'),
+            trailing: IconButton(
+              tooltip: 'Entfernen',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: () => setState(() => _pots.remove(p)),
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () async {
+              final pot = await showDialog<OnboardingPot>(
+                context: context,
+                builder: (_) => _PotDialog(personNames: _personNames),
+              );
+              if (pot != null && mounted) setState(() => _pots.add(pot));
+            },
+            icon: const Icon(Icons.add),
+            label: const Text('Sparkonto hinzufügen'),
+          ),
+        ),
+      ],
     );
   }
 
@@ -328,6 +388,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         const SizedBox(height: 8),
         Text('Einkommen erfasst: ${_incomes.where((c) => c.text.trim().isNotEmpty).length} von ${_names.length}'),
         Text('Fixkosten: ${_costs.length}'),
+        Text('Schulden: ${_debts.length} · Sparkonten: ${_pots.length}'),
         const SizedBox(height: 16),
         const Text('Standard-Kategorien werden angelegt und lassen sich in den Einstellungen ändern.'),
       ],
@@ -442,6 +503,191 @@ class _CostDialogState extends State<_CostDialog> {
               payerIndex: _payer,
               shared: _shared,
               categoryName: _category,
+            ));
+          },
+          child: const Text('Hinzufügen'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DebtDialog extends StatefulWidget {
+  const _DebtDialog({required this.personNames, required this.today});
+  final List<String> personNames;
+  final DateTime today;
+
+  @override
+  State<_DebtDialog> createState() => _DebtDialogState();
+}
+
+class _DebtDialogState extends State<_DebtDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _open = TextEditingController();
+  final _rate = TextEditingController();
+  final _interest = TextEditingController();
+  final _balloon = TextEditingController();
+  late YearMonth _first = YearMonth.fromDate(widget.today);
+  YearMonth? _balloonMonth;
+  int _payer = 0;
+
+  @override
+  void dispose() {
+    for (final c in [_name, _open, _rate, _interest, _balloon]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Schuld / Kredit'),
+      content: SizedBox(
+        width: 420,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: _name,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Name'),
+                  validator: (v) => (v ?? '').trim().isEmpty ? 'Bitte Namen eingeben' : null,
+                ),
+                MoneyField(controller: _open, label: 'Offener Betrag vor der ersten Rate'),
+                MoneyField(controller: _rate, label: 'Monatsrate'),
+                MonthField(
+                  label: 'Erste Rate',
+                  value: _first,
+                  onChanged: (v) => setState(() => _first = v ?? _first),
+                ),
+                PercentField(controller: _interest, label: 'Sollzins p. a. (optional)'),
+                MoneyField(controller: _balloon, label: 'Schlussrate (optional)', allowEmpty: true),
+                MonthField(
+                  label: 'Fälligkeit Schlussrate',
+                  value: _balloonMonth,
+                  nullable: true,
+                  emptyText: 'keine',
+                  fallback: _first,
+                  onChanged: (v) => setState(() => _balloonMonth = v),
+                ),
+                DropdownButtonFormField<int>(
+                  initialValue: _payer,
+                  decoration: const InputDecoration(labelText: 'Zahler'),
+                  items: [
+                    for (var i = 0; i < widget.personNames.length; i++)
+                      DropdownMenuItem(value: i, child: Text(widget.personNames[i])),
+                  ],
+                  onChanged: (v) => setState(() => _payer = v ?? 0),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Abbrechen')),
+        FilledButton(
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            Navigator.of(context).pop(OnboardingDebt(
+              name: _name.text.trim(),
+              open: Money.tryParse(_open.text)!,
+              rate: Money.tryParse(_rate.text)!,
+              firstRate: _first,
+              payerIndex: _payer,
+              interestBp: parsePercentBp(_interest.text) ?? 0,
+              balloon: Money.tryParse(_balloon.text),
+              balloonMonth: _balloonMonth,
+            ));
+          },
+          child: const Text('Hinzufügen'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PotDialog extends StatefulWidget {
+  const _PotDialog({required this.personNames});
+  final List<String> personNames;
+
+  @override
+  State<_PotDialog> createState() => _PotDialogState();
+}
+
+class _PotDialogState extends State<_PotDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _balance = TextEditingController();
+  final _rate = TextEditingController();
+  int _payer = 0;
+  bool _shared = false;
+
+  @override
+  void dispose() {
+    for (final c in [_name, _balance, _rate]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Sparkonto / Topf'),
+      content: SizedBox(
+        width: 420,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: _name,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Name (z. B. Rücklage, Urlaub)'),
+                  validator: (v) => (v ?? '').trim().isEmpty ? 'Bitte Namen eingeben' : null,
+                ),
+                MoneyField(controller: _balance, label: 'Aktueller Stand'),
+                MoneyField(controller: _rate, label: 'Monatliche Sparrate'),
+                DropdownButtonFormField<int>(
+                  initialValue: _payer,
+                  decoration: const InputDecoration(labelText: 'Zahler'),
+                  items: [
+                    for (var i = 0; i < widget.personNames.length; i++)
+                      DropdownMenuItem(value: i, child: Text(widget.personNames[i])),
+                  ],
+                  onChanged: (v) => setState(() => _payer = v ?? 0),
+                ),
+                if (widget.personNames.length > 1)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Gemeinsam sparen (gleichmäßig)'),
+                    value: _shared,
+                    onChanged: (v) => setState(() => _shared = v),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Abbrechen')),
+        FilledButton(
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            Navigator.of(context).pop(OnboardingPot(
+              name: _name.text.trim(),
+              balance: Money.tryParse(_balance.text)!,
+              rate: Money.tryParse(_rate.text)!,
+              payerIndex: _payer,
+              shared: _shared,
             ));
           },
           child: const Text('Hinzufügen'),

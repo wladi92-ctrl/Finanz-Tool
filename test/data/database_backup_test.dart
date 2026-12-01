@@ -8,7 +8,11 @@ import 'package:finanztool/data/db/database.dart';
 import 'package:finanztool/data/repositories/budget_repository.dart';
 import 'package:finanztool/features/budget/domain/models.dart';
 import 'package:finanztool/features/budget/domain/schedule.dart';
+import 'package:finanztool/features/budget/domain/budget_calculator.dart';
+import 'package:finanztool/features/debts/domain/debt.dart';
 import 'package:finanztool/features/demo/demo_data.dart';
+import 'package:finanztool/features/savings/domain/savings.dart';
+import 'package:finanztool/features/split/domain/settlement_record.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Schnelle KDF-Parameter nur für Tests.
@@ -84,6 +88,65 @@ void main() {
       await repo.clearOverride(p, const YearMonth(2027, 2));
       data = await repo.load();
       expect(data.positions.single.overrides, isEmpty);
+    });
+
+    test('Schulden, Spartöpfe und Ausgleich speichern und laden', () async {
+      final db = _memoryDb();
+      addTearDown(db.close);
+      final repo = BudgetRepository(db);
+      final a = await repo.savePerson(name: 'A');
+      final b = await repo.savePerson(name: 'B');
+      final debtId = await repo.saveDebt(DebtDraft(
+        name: 'Kredit',
+        categoryId: null,
+        payerId: a,
+        split: SplitRule(type: SplitType.single, shares: {a: 0}),
+        principal: const Money(100000),
+        startMonth: const YearMonth(2027, 1),
+        rate: const Money(10000),
+        interestBp: 300,
+        balloon: const Money(20000),
+        balloonMonth: const YearMonth(2027, 9),
+      ));
+      await repo.addDebtEvent(debtId, DebtEventType.extraPayment, const YearMonth(2027, 2), const Money(5000));
+      final potId = await repo.savePot(PotDraft(
+        name: 'Topf',
+        categoryId: null,
+        payerId: a,
+        split: SplitRule(type: SplitType.percent, shares: {a: 6000, b: 4000}),
+        startBalance: const Money(50000),
+        startMonth: const YearMonth(2027, 1),
+        phases: const [SavingsPhase(id: 'x', from: YearMonth(2027, 1), rate: Money(10000))],
+      ));
+      await repo.saveWithdrawal(potId: potId, date: DateTime(2027, 9, 1), amount: const Money(1), debtId: debtId);
+      await repo.saveGoal(potId: potId, target: const Money(100000), date: DateTime(2027, 12, 1));
+
+      var data = await repo.load();
+      expect(data.debts.single.events.single.amount, const Money(5000));
+      expect(data.positions.where((p) => p.source == PositionSource.debt), hasLength(1));
+      expect(data.pots.single.phases.single.rate, const Money(10000));
+      expect(data.pots.single.withdrawals.single.debtId, debtId);
+      expect(data.pots.single.goals, hasLength(1));
+
+      final calc = BudgetCalculator(data);
+      final settlement = calc.settlementFor(const YearMonth(2027, 1));
+      expect(settlement.state, SettlementState.open);
+      await repo.markSettled(const YearMonth(2027, 1), [
+        for (final t in settlement.transfers) (from: t.fromPersonId, to: t.toPersonId, amount: t.amount),
+      ]);
+      data = await repo.load();
+      expect(BudgetCalculator(data).settlementFor(const YearMonth(2027, 1)).state, SettlementState.settled);
+
+      // Änderung nach dem Ausgleich wird erkannt.
+      final potPosition = data.pots.single.positionId;
+      await repo.setOverride(potPosition, const YearMonth(2027, 1), const Money(20000));
+      data = await repo.load();
+      expect(BudgetCalculator(data).settlementFor(const YearMonth(2027, 1)).state, SettlementState.changed);
+
+      await repo.deleteDebt(data.debts.single);
+      data = await repo.load();
+      expect(data.debts, isEmpty);
+      expect(data.pots.single.withdrawals.single.debtId, isNull);
     });
 
     test('Demo-Daten laden und rückstandslos löschen', () async {

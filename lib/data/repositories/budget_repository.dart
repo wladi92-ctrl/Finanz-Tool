@@ -6,7 +6,10 @@ import '../../core/money/money.dart';
 import '../../core/time/year_month.dart';
 import '../../features/budget/domain/models.dart';
 import '../../features/budget/domain/schedule.dart';
+import '../../features/debts/domain/debt.dart';
 import '../../features/income/domain/income.dart';
+import '../../features/savings/domain/savings.dart';
+import '../../features/split/domain/settlement_record.dart';
 import '../db/database.dart';
 
 /// Einstellungs-Schlüssel.
@@ -76,6 +79,64 @@ class IncomeDraft {
   final List<AmountChange> changes;
 }
 
+/// Schuld inkl. ihrer Budgetposition (Name, Zahler, Aufteilung, Kategorie).
+class DebtDraft {
+  const DebtDraft({
+    this.id,
+    this.positionId,
+    required this.name,
+    required this.categoryId,
+    required this.payerId,
+    required this.split,
+    required this.principal,
+    required this.startMonth,
+    required this.rate,
+    this.interestBp = 0,
+    this.balloon,
+    this.balloonMonth,
+  });
+
+  final String? id;
+  final String? positionId;
+  final String name;
+  final String? categoryId;
+  final String payerId;
+  final SplitRule split;
+  final Money principal;
+  final YearMonth startMonth;
+  final Money rate;
+  final int interestBp;
+  final Money? balloon;
+  final YearMonth? balloonMonth;
+}
+
+/// Spartopf inkl. Sparraten-Position und Phasen.
+class PotDraft {
+  const PotDraft({
+    this.id,
+    this.positionId,
+    required this.name,
+    required this.categoryId,
+    required this.payerId,
+    required this.split,
+    required this.startBalance,
+    required this.startMonth,
+    this.returnBp,
+    this.phases = const [],
+  });
+
+  final String? id;
+  final String? positionId;
+  final String name;
+  final String? categoryId;
+  final String payerId;
+  final SplitRule split;
+  final Money startBalance;
+  final YearMonth startMonth;
+  final int? returnBp;
+  final List<SavingsPhase> phases;
+}
+
 /// Zugriff auf die Planungsdaten. Schreibt nur, rechnet nicht.
 class BudgetRepository {
   BudgetRepository(this.db, {this.clock = systemClock});
@@ -112,6 +173,13 @@ class BudgetRepository {
     final incomeChanges = await (db.select(db.incomeChanges)..where((t) => t.deletedAt.isNull())).get();
     final specials = await (db.select(db.specialPayments)..where((t) => t.deletedAt.isNull())).get();
     final settingsRows = await (db.select(db.appSettings)..where((t) => t.deletedAt.isNull())).get();
+    final debts = await (db.select(db.debts)..where((t) => t.deletedAt.isNull())).get();
+    final debtEvents = await (db.select(db.debtEvents)..where((t) => t.deletedAt.isNull())).get();
+    final pots = await (db.select(db.savingsPots)..where((t) => t.deletedAt.isNull())).get();
+    final phases = await (db.select(db.savingsPhases)..where((t) => t.deletedAt.isNull())).get();
+    final withdrawals = await (db.select(db.withdrawals)..where((t) => t.deletedAt.isNull())).get();
+    final goals = await (db.select(db.savingsGoals)..where((t) => t.deletedAt.isNull())).get();
+    final settlements = await (db.select(db.settlements)..where((t) => t.deletedAt.isNull())).get();
     final demoCount = await _demoRowCount();
 
     final settings = {for (final s in settingsRows) s.id: s.value};
@@ -190,6 +258,79 @@ class BudgetRepository {
             dueDate: n.dueDateMs == null ? null : DateTime.fromMillisecondsSinceEpoch(n.dueDateMs!),
             reminder: n.reminder,
             done: n.done,
+          ),
+      ],
+      debts: [
+        for (final d in debts)
+          Debt(
+            id: d.id,
+            positionId: d.positionId,
+            principal: Money(d.principalCents),
+            startMonth: YearMonth.fromIndex(d.startMonth),
+            rate: Money(d.rateCents),
+            interestBp: d.interestBp ?? 0,
+            balloon: d.balloonCents == null ? null : Money(d.balloonCents!),
+            balloonMonth: d.balloonMonth == null ? null : YearMonth.fromIndex(d.balloonMonth!),
+            events: [
+              for (final e in debtEvents.where((e) => e.debtId == d.id))
+                if (DebtEventType.fromName(e.eventType) != null)
+                  DebtEvent(
+                    id: e.id,
+                    month: YearMonth.fromIndex(e.month),
+                    type: DebtEventType.fromName(e.eventType)!,
+                    amount: Money(e.amountCents ?? 0),
+                  ),
+            ],
+          ),
+      ],
+      pots: [
+        for (final p in pots)
+          if (p.positionId != null)
+            SavingsPot(
+              id: p.id,
+              positionId: p.positionId!,
+              name: p.name,
+              startBalance: Money(p.startBalanceCents),
+              startMonth: YearMonth.fromIndex(p.startMonth),
+              returnBp: p.returnBp,
+              phases: [
+                for (final ph in phases.where((ph) => ph.potId == p.id))
+                  SavingsPhase(
+                    id: ph.id,
+                    from: YearMonth.fromIndex(ph.fromMonth),
+                    to: ph.toMonth == null ? null : YearMonth.fromIndex(ph.toMonth!),
+                    rate: Money(ph.rateCents),
+                  ),
+              ],
+              withdrawals: [
+                for (final w in withdrawals.where((w) => w.potId == p.id))
+                  Withdrawal(
+                    id: w.id,
+                    date: DateTime.fromMillisecondsSinceEpoch(w.dateMs),
+                    amount: Money(w.amountCents),
+                    note: w.note,
+                    debtId: w.debtId,
+                  ),
+              ],
+              goals: [
+                for (final g in goals.where((g) => g.potId == p.id))
+                  SavingsGoal(
+                    id: g.id,
+                    target: Money(g.targetCents),
+                    date: DateTime.fromMillisecondsSinceEpoch(g.targetDateMs),
+                  ),
+              ],
+            ),
+      ],
+      settlements: [
+        for (final r in settlements)
+          SettlementRecord(
+            id: r.id,
+            month: YearMonth.fromIndex(r.month),
+            fromPersonId: r.fromPersonId,
+            toPersonId: r.toPersonId,
+            amount: Money(r.amountCents),
+            settledAt: DateTime.fromMillisecondsSinceEpoch(r.settledAtMs),
           ),
       ],
       settings: BudgetSettings(
@@ -324,7 +465,8 @@ class BudgetRepository {
 
   // ------------------------------------------------------------ Positionen
 
-  Future<String> savePosition(PositionDraft draft, {bool demo = false}) {
+  Future<String> savePosition(PositionDraft draft,
+      {bool demo = false, PositionSource source = PositionSource.manual}) {
     return db.transaction(() async {
       final now = _now();
       final id = draft.id ?? newId();
@@ -339,6 +481,7 @@ class BudgetRepository {
         baseAmountCents: Value(draft.baseAmount.cents),
         splitType: Value(draft.split.type.name),
         smoothSplit: Value(draft.smoothSplit),
+        source: Value(source.name),
         updatedAt: Value(now),
       );
       if (draft.id == null) {
@@ -570,6 +713,235 @@ class BudgetRepository {
         isDemo: Value(demo && existing.isDemo),
       ));
     }
+  }
+
+  // --------------------------------------------------------------- Schulden
+
+  Future<String> saveDebt(DebtDraft draft, {bool demo = false}) {
+    return db.transaction(() async {
+      final now = _now();
+      final positionId = await savePosition(
+        PositionDraft(
+          id: draft.positionId,
+          name: draft.name,
+          categoryId: draft.categoryId,
+          payerId: draft.payerId,
+          intervalType: IntervalType.monthly,
+          start: draft.startMonth,
+          baseAmount: draft.rate,
+          split: draft.split,
+        ),
+        demo: demo,
+        source: PositionSource.debt,
+      );
+      final id = draft.id ?? newId();
+      final companion = DebtsCompanion(
+        positionId: Value(positionId),
+        principalCents: Value(draft.principal.cents),
+        startMonth: Value(draft.startMonth.index),
+        rateCents: Value(draft.rate.cents),
+        interestBp: Value(draft.interestBp == 0 ? null : draft.interestBp),
+        balloonCents: Value(draft.balloon?.cents),
+        balloonMonth: Value(draft.balloonMonth?.index),
+        updatedAt: Value(now),
+      );
+      if (draft.id == null) {
+        await db.into(db.debts).insert(companion.copyWith(
+              id: Value(id),
+              createdAt: Value(now),
+              isDemo: Value(demo),
+            ));
+      } else {
+        await (db.update(db.debts)..where((t) => t.id.equals(id))).write(companion);
+      }
+      return id;
+    });
+  }
+
+  Future<void> deleteDebt(Debt debt) async {
+    await db.transaction(() async {
+      await _softDelete(db.debts, 'id', debt.id);
+      await _softDelete(db.debtEvents, 'debt_id', debt.id);
+      await deletePosition(debt.positionId);
+      // Verknüpfte Entnahmen behalten ihren zuletzt gespeicherten Betrag.
+      await (db.update(db.withdrawals)..where((t) => t.debtId.equals(debt.id))).write(
+        WithdrawalsCompanion(debtId: const Value(null), updatedAt: Value(_now())),
+      );
+    });
+  }
+
+  Future<String> addDebtEvent(String debtId, DebtEventType type, YearMonth month, Money amount,
+      {bool demo = false}) async {
+    final now = _now();
+    final id = newId();
+    await db.into(db.debtEvents).insert(DebtEventsCompanion.insert(
+          id: id,
+          createdAt: now,
+          updatedAt: now,
+          debtId: debtId,
+          month: month.index,
+          eventType: type.name,
+          amountCents: Value(amount.cents),
+          isDemo: Value(demo),
+        ));
+    return id;
+  }
+
+  Future<void> deleteDebtEvent(String id) => _softDelete(db.debtEvents, 'id', id);
+
+  // ----------------------------------------------------------------- Sparen
+
+  Future<String> savePot(PotDraft draft, {bool demo = false}) {
+    return db.transaction(() async {
+      final now = _now();
+      final positionId = await savePosition(
+        PositionDraft(
+          id: draft.positionId,
+          name: draft.name,
+          categoryId: draft.categoryId,
+          payerId: draft.payerId,
+          intervalType: IntervalType.monthly,
+          start: draft.startMonth,
+          baseAmount: Money.zero,
+          split: draft.split,
+        ),
+        demo: demo,
+        source: PositionSource.savings,
+      );
+      final id = draft.id ?? newId();
+      final companion = SavingsPotsCompanion(
+        positionId: Value(positionId),
+        name: Value(draft.name.trim()),
+        startBalanceCents: Value(draft.startBalance.cents),
+        startMonth: Value(draft.startMonth.index),
+        returnBp: Value(draft.returnBp),
+        updatedAt: Value(now),
+      );
+      if (draft.id == null) {
+        await db.into(db.savingsPots).insert(companion.copyWith(
+              id: Value(id),
+              createdAt: Value(now),
+              isDemo: Value(demo),
+            ));
+      } else {
+        await (db.update(db.savingsPots)..where((t) => t.id.equals(id))).write(companion);
+      }
+      await _softDelete(db.savingsPhases, 'pot_id', id);
+      for (final phase in draft.phases) {
+        await db.into(db.savingsPhases).insert(SavingsPhasesCompanion.insert(
+              id: newId(),
+              createdAt: now,
+              updatedAt: now,
+              potId: id,
+              fromMonth: phase.from.index,
+              toMonth: Value(phase.to?.index),
+              rateCents: phase.rate.cents,
+              isDemo: Value(demo),
+            ));
+      }
+      return id;
+    });
+  }
+
+  Future<void> deletePot(SavingsPot pot) async {
+    await db.transaction(() async {
+      await _softDelete(db.savingsPots, 'id', pot.id);
+      await _softDelete(db.savingsPhases, 'pot_id', pot.id);
+      await _softDelete(db.withdrawals, 'pot_id', pot.id);
+      await _softDelete(db.savingsGoals, 'pot_id', pot.id);
+      await deletePosition(pot.positionId);
+    });
+  }
+
+  Future<String> saveWithdrawal({
+    String? id,
+    required String potId,
+    required DateTime date,
+    required Money amount,
+    String note = '',
+    String? debtId,
+    bool demo = false,
+  }) async {
+    final now = _now();
+    final companion = WithdrawalsCompanion(
+      potId: Value(potId),
+      dateMs: Value(date.millisecondsSinceEpoch),
+      amountCents: Value(amount.cents),
+      note: Value(note.trim()),
+      debtId: Value(debtId),
+      updatedAt: Value(now),
+    );
+    if (id == null) {
+      final newIdValue = newId();
+      await db.into(db.withdrawals).insert(companion.copyWith(
+            id: Value(newIdValue),
+            createdAt: Value(now),
+            isDemo: Value(demo),
+          ));
+      return newIdValue;
+    }
+    await (db.update(db.withdrawals)..where((t) => t.id.equals(id))).write(companion);
+    return id;
+  }
+
+  Future<void> deleteWithdrawal(String id) => _softDelete(db.withdrawals, 'id', id);
+
+  Future<String> saveGoal({
+    String? id,
+    required String potId,
+    required Money target,
+    required DateTime date,
+    bool demo = false,
+  }) async {
+    final now = _now();
+    final companion = SavingsGoalsCompanion(
+      potId: Value(potId),
+      targetCents: Value(target.cents),
+      targetDateMs: Value(date.millisecondsSinceEpoch),
+      updatedAt: Value(now),
+    );
+    if (id == null) {
+      final newIdValue = newId();
+      await db.into(db.savingsGoals).insert(companion.copyWith(
+            id: Value(newIdValue),
+            createdAt: Value(now),
+            isDemo: Value(demo),
+          ));
+      return newIdValue;
+    }
+    await (db.update(db.savingsGoals)..where((t) => t.id.equals(id))).write(companion);
+    return id;
+  }
+
+  Future<void> deleteGoal(String id) => _softDelete(db.savingsGoals, 'id', id);
+
+  // -------------------------------------------------------------- Ausgleich
+
+  /// Markiert die Ausgleichszahlungen eines Monats als erledigt.
+  /// Vorherige Markierungen des Monats werden ersetzt.
+  Future<void> markSettled(YearMonth month, List<({String from, String to, Money amount})> transfers) async {
+    await db.transaction(() async {
+      await clearSettlement(month);
+      final now = _now();
+      for (final t in transfers) {
+        await db.into(db.settlements).insert(SettlementsCompanion.insert(
+              id: newId(),
+              createdAt: now,
+              updatedAt: now,
+              month: month.index,
+              fromPersonId: t.from,
+              toPersonId: t.to,
+              amountCents: t.amount.cents,
+              settledAtMs: now,
+            ));
+      }
+    });
+  }
+
+  Future<void> clearSettlement(YearMonth month) async {
+    final now = _now();
+    await (db.update(db.settlements)..where((t) => t.deletedAt.isNull() & t.month.equals(month.index)))
+        .write(SettlementsCompanion(deletedAt: Value(now), updatedAt: Value(now)));
   }
 
   // ------------------------------------------------------------ Demo-Daten

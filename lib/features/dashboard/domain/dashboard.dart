@@ -82,6 +82,30 @@ DashboardData buildDashboard(BudgetCalculator calc, DateTime today) {
       ));
     }
   }
+  for (final debt in data.debts) {
+    final due = debt.balloonMonth;
+    if (due == null || !(due == current || inWindow(due.firstDay))) continue;
+    final amount = calc.debtPlan(debt).balloonPayment;
+    if (amount == null || amount.isZero) continue;
+    upcoming.add(UpcomingItem(
+      date: due.firstDay,
+      title: 'Schlussrate ${data.positionById(debt.positionId)?.name ?? ''}',
+      kind: UpcomingKind.dueExpense,
+      amount: amount,
+    ));
+  }
+  for (final pot in data.pots) {
+    for (final w in pot.withdrawals) {
+      final month = calc.withdrawalMonth(w);
+      if (!(month == current || inWindow(month.firstDay))) continue;
+      upcoming.add(UpcomingItem(
+        date: w.debtId == null ? w.date : month.firstDay,
+        title: 'Entnahme ${pot.name}${w.note.isEmpty ? '' : ': ${w.note}'}',
+        kind: UpcomingKind.specialPayment,
+        amount: calc.withdrawalAmount(w),
+      ));
+    }
+  }
   upcoming.sort((a, b) => a.date.compareTo(b.date));
 
   return DashboardData(
