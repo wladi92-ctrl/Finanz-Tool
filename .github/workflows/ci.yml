@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Analyse und Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter --version
+
+      - name: Plattform-Ordner einmalig erzeugen (flutter create)
+        if: hashFiles('android/app/build.gradle.kts', 'android/app/build.gradle') == ''
+        run: |
+          flutter create --platforms=windows,android --org de.finanztool --project-name finanztool .
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts || true
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 26/' android/app/build.gradle || true
+          sed -i 's/android:label="finanztool"/android:label="Finanztool"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/L"finanztool"/L"Finanztool"/' windows/runner/main.cpp
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android windows .metadata
+          git commit -m "chore: Plattform-Ordner (flutter create)"
+          if [ "${{ github.event_name }}" = "push" ]; then git push; fi
+
+      - run: flutter pub get
+
+      - name: Code generieren (drift)
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyse
+        run: flutter analyze
+
+      - name: Tests
+        run: flutter test --reporter expanded
+
+  android:
+    name: Android-APK
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref || '' }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Plattform-Ordner (falls noch nicht im Repo)
+        if: hashFiles('android/app/build.gradle.kts', 'android/app/build.gradle') == ''
+        run: |
+          flutter create --platforms=android --org de.finanztool --project-name finanztool .
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts || true
+      - run: flutter pub get
+      - run: dart run build_runner build --delete-conflicting-outputs
+      # TODO(phase4): Release-Signatur mit festem Keystore aus GitHub-Secrets.
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finanztool-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+  windows:
+    name: Windows-Build
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref || '' }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Plattform-Ordner (falls noch nicht im Repo)
+        if: hashFiles('windows/CMakeLists.txt') == ''
+        run: flutter create --platforms=windows --org de.finanztool --project-name finanztool .
+      - run: flutter pub get
+      - run: dart run build_runner build --delete-conflicting-outputs
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finanztool-windows
+          path: build/windows/x64/runner/Release/
