@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
 
@@ -23,11 +22,11 @@ class ImportResult {
 /// übertragen. Der Import läuft in einer Transaktion – bei Fehlern wird
 /// nichts übernommen.
 class BackupService {
-  BackupService(this.db, {this.kdf = const KdfParams(), Clock clock = systemClock}) : _clock = clock;
+  BackupService(this.db, {this.kdf = const KdfParams(), this.clock = systemClock});
 
   final AppDatabase db;
   final KdfParams kdf;
-  final Clock _clock;
+  final Clock clock;
 
   Future<TableDump> dumpTables() async {
     final result = <String, List<Map<String, Object?>>>{};
@@ -47,7 +46,7 @@ class BackupService {
       meta: {
         'app': 'finanztool',
         'schemaVersion': db.schemaVersion,
-        'exportedAt': _clock().toUtc().toIso8601String(),
+        'exportedAt': clock().toUtc().toIso8601String(),
       },
     );
   }

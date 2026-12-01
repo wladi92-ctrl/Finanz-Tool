@@ -239,7 +239,7 @@ void main() {
             schedule: const Schedule(type: IntervalType.monthly, start: YearMonth(2027, 1)),
             baseAmount: const Money(90000),
             split: const SplitRule(type: SplitType.single, shares: {'a': 0}),
-            overrides: const {YearMonth(2027, 3): Money(91000)},
+            overrides: {const YearMonth(2027, 3): const Money(91000)},
           ),
           position(id: 'o', cents: 500),
         ],

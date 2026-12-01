@@ -78,12 +78,12 @@ class IncomeDraft {
 
 /// Zugriff auf die Planungsdaten. Schreibt nur, rechnet nicht.
 class BudgetRepository {
-  BudgetRepository(this.db, {Clock clock = systemClock}) : _clock = clock;
+  BudgetRepository(this.db, {this.clock = systemClock});
 
   final AppDatabase db;
-  final Clock _clock;
+  final Clock clock;
 
-  int _now() => _clock().millisecondsSinceEpoch;
+  int _now() => clock().millisecondsSinceEpoch;
 
   // ---------------------------------------------------------------- Lesen
 
