@@ -6,10 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/crypto/backup_crypto.dart';
 import '../../../core/money/money.dart';
+import '../../../core/time/year_month.dart';
+import '../../../core/zip/zip_writer.dart';
 import '../../../data/providers.dart';
 import '../../../data/repositories/budget_repository.dart';
 import '../../../shared/widgets/common.dart';
 import '../../budget/domain/models.dart';
+import '../../reports/domain/csv_export.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -100,6 +103,18 @@ class SettingsScreen extends ConsumerWidget {
               title: const Text('Backup importieren'),
               subtitle: const Text('Führt zusammen: pro Eintrag gewinnt die neueste Änderung'),
               onTap: () => _import(context, ref),
+            ),
+            ListTile(
+              leading: const Icon(Icons.table_view),
+              title: const Text('CSV-Export aller Tabellen'),
+              subtitle: const Text('ZIP mit Positionen, Matrix, Einkommen, Schulden, Sparplänen, Ist, Ausgleich, Geschenken'),
+              onTap: () => _exportCsv(context, ref, data),
+            ),
+            ListTile(
+              leading: const Icon(Icons.date_range),
+              title: const Text('Planungshorizont'),
+              subtitle: Text('${data.settings.horizonYears} Jahre'),
+              onTap: () => _editHorizon(context, ref, data.settings.horizonYears),
             ),
             if (data.hasDemoData)
               ListTile(
@@ -272,6 +287,40 @@ class SettingsScreen extends ConsumerWidget {
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Export fehlgeschlagen: $e')));
     }
+  }
+
+  Future<void> _exportCsv(BuildContext context, WidgetRef ref, BudgetData data) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final now = DateTime.now();
+      final zip = buildZip(buildCsvExport(data, YearMonth.fromDate(now)));
+      final name = 'finanztool-csv-${now.year}${now.month.toString().padLeft(2, '0')}'
+          '${now.day.toString().padLeft(2, '0')}.zip';
+      final uri = await FilePicker.saveFile(fileName: name, bytes: zip);
+      if (uri == null) return;
+      await _ensureWritten(uri, zip);
+      messenger.showSnackBar(const SnackBar(content: Text('CSV-Export gespeichert.')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Export fehlgeschlagen: $e')));
+    }
+  }
+
+  Future<void> _editHorizon(BuildContext context, WidgetRef ref, int current) async {
+    final years = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Planungshorizont'),
+        children: [
+          for (final y in const [10, 15, 20, 25, 30])
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(y),
+              child: Text('$y Jahre${y == current ? ' (aktuell)' : ''}'),
+            ),
+        ],
+      ),
+    );
+    if (years == null) return;
+    await ref.read(budgetRepositoryProvider).setSetting(SettingKeys.horizonYears, '$years');
   }
 
   /// Auf dem Desktop schreibt das Plugin je nach Version nicht selbst –

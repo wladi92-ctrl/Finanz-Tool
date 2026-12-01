@@ -170,6 +170,39 @@ class DemoData {
         demo: true,
       );
 
+      final geschenke = await repo.createGiftsPosition(
+        placeholder: Money.euros(40),
+        payerId: a,
+        split: const SplitRule(type: SplitType.equal),
+        categoryId: cat('Geschenke'),
+        demo: true,
+      );
+      await repo.saveGift(
+        positionId: geschenke,
+        name: 'Geburtstag Demo-Freundin',
+        date: now.addMonths(1).firstDay.add(const Duration(days: 11)),
+        budget: Money.euros(60),
+        idea: 'Buch',
+        demo: true,
+      );
+      await repo.saveGift(
+        positionId: geschenke,
+        name: 'Weihnachten (Demo)',
+        date: DateTime(now.month == 12 && today.day > 24 ? now.year + 1 : now.year, 12, 24),
+        budget: Money.euros(250),
+        demo: true,
+      );
+      for (var i = 0; i < 6; i++) {
+        await repo.saveActual(
+          date: DateTime(today.year, today.month, 1).add(Duration(days: i * 4)),
+          amount: Money(4235 + i * 1117),
+          categoryId: cat('Lebensmittel'),
+          personId: i.isEven ? a : b,
+          note: 'Einkauf (Demo)',
+          demo: true,
+        );
+      }
+
       await repo.saveNote(
         positionId: handy,
         month: now.addMonths(2),

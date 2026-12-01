@@ -8,6 +8,7 @@ import 'package:finanztool/data/db/database.dart';
 import 'package:finanztool/data/repositories/budget_repository.dart';
 import 'package:finanztool/features/budget/domain/models.dart';
 import 'package:finanztool/features/budget/domain/schedule.dart';
+import 'package:finanztool/features/actuals/domain/bank_import.dart';
 import 'package:finanztool/features/budget/domain/budget_calculator.dart';
 import 'package:finanztool/features/debts/domain/debt.dart';
 import 'package:finanztool/features/demo/demo_data.dart';
@@ -147,6 +148,33 @@ void main() {
       data = await repo.load();
       expect(data.debts, isEmpty);
       expect(data.pots.single.withdrawals.single.debtId, isNull);
+    });
+
+    test('Kontoumsatz-Import erkennt Duplikate auch beim zweiten Import', () async {
+      final db = _memoryDb();
+      addTearDown(db.close);
+      final repo = BudgetRepository(db);
+      final txs = [
+        ParsedTransaction(date: DateTime(2027, 1, 2), amount: const Money(350), text: 'Bäcker', hash: 'h1'),
+        ParsedTransaction(date: DateTime(2027, 1, 2), amount: const Money(350), text: 'Bäcker', hash: 'h2'),
+      ];
+      final first = await repo.importActuals(txs);
+      expect(first.imported, 2);
+      final second = await repo.importActuals([
+        ...txs,
+        ParsedTransaction(date: DateTime(2027, 1, 3), amount: const Money(100), text: 'Neu', hash: 'h3'),
+      ]);
+      expect(second.imported, 1);
+      expect(second.duplicates, 2);
+      expect((await repo.load()).actuals, hasLength(3));
+      await repo.saveCsvMapping(const CsvMapping(
+        name: 'Testbank',
+        delimiter: ';',
+        headerRow: 0,
+        dateColumn: 0,
+        amountColumn: 1,
+      ));
+      expect((await repo.loadCsvMappings()).single.name, 'Testbank');
     });
 
     test('Demo-Daten laden und rückstandslos löschen', () async {

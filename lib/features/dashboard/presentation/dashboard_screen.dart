@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/providers.dart';
 import '../../../shared/widgets/common.dart';
+import '../../actuals/presentation/actuals_screen.dart';
 import '../../budget/domain/budget_calculator.dart';
 import '../../../core/money/money.dart';
 import '../../../core/time/year_month.dart';
@@ -16,15 +17,24 @@ class DashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final today = ref.watch(todayProvider);
+    final async = ref.watch(budgetDataProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Übersicht')),
+      floatingActionButton: switch (async) {
+        AsyncData(:final value) => FloatingActionButton.extended(
+            onPressed: () => showQuickEntry(context, value),
+            icon: const Icon(Icons.add),
+            label: const Text('Ausgabe'),
+          ),
+        _ => null,
+      },
       body: AsyncDataView(
-        value: ref.watch(budgetDataProvider),
+        value: async,
         builder: (data) {
           final calc = BudgetCalculator(data);
           final dash = buildDashboard(calc, today);
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
               _CurrentMonthCard(data: data, dash: dash),
               const SizedBox(height: 12),

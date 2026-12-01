@@ -2,13 +2,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/providers.dart';
+import '../features/actuals/presentation/actuals_screen.dart';
 import '../features/budget/presentation/matrix_screen.dart';
 import '../features/budget/presentation/positions_screen.dart';
 import '../features/dashboard/presentation/dashboard_screen.dart';
 import '../features/debts/presentation/debts_screen.dart';
+import '../features/gifts/presentation/gifts_screen.dart';
 import '../features/income/presentation/income_screen.dart';
 import '../features/onboarding/presentation/onboarding_screen.dart';
+import '../features/reports/presentation/reports_screen.dart';
 import '../features/savings/presentation/savings_screen.dart';
+import '../features/scenarios/presentation/scenarios_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/split/presentation/settlement_screen.dart';
 import '../shared/widgets/common.dart';
@@ -24,9 +28,13 @@ class _Destination {
 final _destinations = [
   _Destination('Übersicht', Icons.dashboard_outlined, Icons.dashboard, () => const DashboardScreen()),
   _Destination('Matrix', Icons.table_chart_outlined, Icons.table_chart, () => const MatrixScreen()),
+  _Destination('Soll/Ist', Icons.receipt_long_outlined, Icons.receipt_long, () => const ActualsScreen()),
   _Destination('Ausgleich', Icons.compare_arrows_outlined, Icons.compare_arrows, () => const SettlementScreen()),
   _Destination('Schulden', Icons.credit_card_outlined, Icons.credit_card, () => const DebtsScreen()),
   _Destination('Sparen', Icons.savings_outlined, Icons.savings, () => const SavingsScreen()),
+  _Destination('Szenarien', Icons.alt_route_outlined, Icons.alt_route, () => const ScenariosScreen()),
+  _Destination('Auswertungen', Icons.insights_outlined, Icons.insights, () => const ReportsScreen()),
+  _Destination('Geschenke', Icons.card_giftcard_outlined, Icons.card_giftcard, () => const GiftsScreen()),
   _Destination('Positionen', Icons.list_alt_outlined, Icons.list_alt, () => const PositionsScreen()),
   _Destination('Einkommen', Icons.payments_outlined, Icons.payments, () => const IncomeScreen()),
   _Destination('Einstellungen', Icons.settings_outlined, Icons.settings, () => const SettingsScreen()),

@@ -1,14 +1,20 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../core/domain/amount_change.dart';
 import '../../core/ids/ids.dart';
 import '../../core/money/money.dart';
 import '../../core/time/year_month.dart';
+import '../../features/actuals/domain/actuals.dart';
+import '../../features/actuals/domain/bank_import.dart';
 import '../../features/budget/domain/models.dart';
 import '../../features/budget/domain/schedule.dart';
 import '../../features/debts/domain/debt.dart';
+import '../../features/gifts/domain/gifts.dart';
 import '../../features/income/domain/income.dart';
 import '../../features/savings/domain/savings.dart';
+import '../../features/scenarios/domain/scenario.dart';
 import '../../features/split/domain/settlement_record.dart';
 import '../db/database.dart';
 
@@ -180,6 +186,13 @@ class BudgetRepository {
     final withdrawals = await (db.select(db.withdrawals)..where((t) => t.deletedAt.isNull())).get();
     final goals = await (db.select(db.savingsGoals)..where((t) => t.deletedAt.isNull())).get();
     final settlements = await (db.select(db.settlements)..where((t) => t.deletedAt.isNull())).get();
+    final gifts = await (db.select(db.giftOccasions)..where((t) => t.deletedAt.isNull())).get();
+    final actuals = await (db.select(db.actualTransactions)
+          ..where((t) => t.deletedAt.isNull())
+          ..orderBy([(t) => OrderingTerm.desc(t.dateMs)]))
+        .get();
+    final scenarios = await (db.select(db.scenarios)..where((t) => t.deletedAt.isNull())).get();
+    final deltas = await (db.select(db.scenarioDeltas)..where((t) => t.deletedAt.isNull())).get();
     final demoCount = await _demoRowCount();
 
     final settings = {for (final s in settingsRows) s.id: s.value};
@@ -322,6 +335,42 @@ class BudgetRepository {
               ],
             ),
       ],
+      gifts: [
+        for (final g in gifts)
+          GiftOccasion(
+            id: g.id,
+            positionId: g.positionId,
+            name: g.name,
+            date: DateTime.fromMillisecondsSinceEpoch(g.dateMs),
+            budget: Money(g.budgetCents),
+            idea: g.idea,
+            status: GiftStatus.fromName(g.status),
+          ),
+      ],
+      actuals: [
+        for (final t in actuals)
+          ActualTransaction(
+            id: t.id,
+            date: DateTime.fromMillisecondsSinceEpoch(t.dateMs),
+            amount: Money(t.amountCents),
+            categoryId: t.categoryId,
+            positionId: t.positionId,
+            personId: t.personId,
+            note: t.note,
+            importHash: t.importHash,
+          ),
+      ],
+      scenarios: [
+        for (final sc in scenarios)
+          Scenario(
+            id: sc.id,
+            name: sc.name,
+            adjustments: [
+              for (final d in deltas.where((d) => d.scenarioId == sc.id))
+                if (_adjustmentFromRow(d) case final a?) a,
+            ],
+          ),
+      ],
       settlements: [
         for (final r in settlements)
           SettlementRecord(
@@ -342,6 +391,38 @@ class BudgetRepository {
       ),
       hasDemoData: demoCount > 0,
     );
+  }
+
+  static ScenarioAdjustment? _adjustmentFromRow(ScenarioDeltaRow row) {
+    try {
+      final v = row.valueJson == null
+          ? const <String, Object?>{}
+          : (jsonDecode(row.valueJson!) as Map).cast<String, Object?>();
+      YearMonth? month(Object? raw) => raw is int ? YearMonth.fromIndex(raw) : null;
+      switch (row.entityType) {
+        case 'position':
+          return PositionAdjustment(
+            id: row.id,
+            positionId: row.entityId,
+            from: month(v['from'])!,
+            to: month(v['to']),
+            amount: Money(v['amount']! as int),
+          );
+        case 'income':
+          return IncomeAdjustment(
+            id: row.id,
+            streamId: row.entityId,
+            from: month(v['from'])!,
+            to: month(v['to']),
+            amount: Money(v['amount']! as int),
+          );
+        case 'specialToSavings':
+          return SpecialToSavingsAdjustment(id: row.id, potId: row.entityId, personId: v['personId'] as String?);
+      }
+    } catch (_) {
+      // Unlesbare Abweichung ignorieren statt die ganze App zu blockieren.
+    }
+    return null;
   }
 
   Future<int> _demoRowCount() async {
@@ -943,6 +1024,224 @@ class BudgetRepository {
     await (db.update(db.settlements)..where((t) => t.deletedAt.isNull() & t.month.equals(month.index)))
         .write(SettlementsCompanion(deletedAt: Value(now), updatedAt: Value(now)));
   }
+
+  // --------------------------------------------------------------- Geschenke
+
+  /// Legt die Budgetposition „Geschenke“ an (monatlicher Platzhalter).
+  Future<String> createGiftsPosition({
+    required Money placeholder,
+    required String payerId,
+    required SplitRule split,
+    String? categoryId,
+    bool demo = false,
+  }) {
+    return savePosition(
+      PositionDraft(
+        name: 'Geschenke',
+        categoryId: categoryId,
+        payerId: payerId,
+        intervalType: IntervalType.monthly,
+        start: YearMonth.fromDate(clock()),
+        baseAmount: placeholder,
+        split: split,
+      ),
+      demo: demo,
+      source: PositionSource.gifts,
+    );
+  }
+
+  Future<String> saveGift({
+    String? id,
+    required String? positionId,
+    required String name,
+    required DateTime date,
+    required Money budget,
+    String idea = '',
+    GiftStatus status = GiftStatus.planned,
+    bool demo = false,
+  }) async {
+    final now = _now();
+    final companion = GiftOccasionsCompanion(
+      positionId: Value(positionId),
+      name: Value(name.trim()),
+      dateMs: Value(date.millisecondsSinceEpoch),
+      budgetCents: Value(budget.cents),
+      idea: Value(idea.trim()),
+      status: Value(status.name),
+      updatedAt: Value(now),
+    );
+    if (id == null) {
+      final newIdValue = newId();
+      await db.into(db.giftOccasions).insert(companion.copyWith(
+            id: Value(newIdValue),
+            createdAt: Value(now),
+            isDemo: Value(demo),
+          ));
+      return newIdValue;
+    }
+    await (db.update(db.giftOccasions)..where((t) => t.id.equals(id))).write(companion);
+    return id;
+  }
+
+  Future<void> deleteGift(String id) => _softDelete(db.giftOccasions, 'id', id);
+
+  // ----------------------------------------------------------------- Soll/Ist
+
+  Future<String> saveActual({
+    String? id,
+    required DateTime date,
+    required Money amount,
+    String? categoryId,
+    String? positionId,
+    String? personId,
+    String note = '',
+    String? importHash,
+    bool demo = false,
+  }) async {
+    final now = _now();
+    final companion = ActualTransactionsCompanion(
+      dateMs: Value(date.millisecondsSinceEpoch),
+      amountCents: Value(amount.cents),
+      categoryId: Value(categoryId),
+      positionId: Value(positionId),
+      personId: Value(personId),
+      note: Value(note.trim()),
+      importHash: Value(importHash),
+      updatedAt: Value(now),
+    );
+    if (id == null) {
+      final newIdValue = newId();
+      await db.into(db.actualTransactions).insert(companion.copyWith(
+            id: Value(newIdValue),
+            createdAt: Value(now),
+            isDemo: Value(demo),
+          ));
+      return newIdValue;
+    }
+    await (db.update(db.actualTransactions)..where((t) => t.id.equals(id))).write(companion);
+    return id;
+  }
+
+  Future<void> setActualCategory(String id, String? categoryId) async {
+    await (db.update(db.actualTransactions)..where((t) => t.id.equals(id))).write(
+      ActualTransactionsCompanion(categoryId: Value(categoryId), updatedAt: Value(_now())),
+    );
+  }
+
+  Future<void> deleteActual(String id) => _softDelete(db.actualTransactions, 'id', id);
+
+  /// Importiert Kontoumsätze. Bereits vorhandene (gleicher Hash, auch gelöschte)
+  /// werden übersprungen. Liefert (neu, Duplikate).
+  Future<({int imported, int duplicates})> importActuals(
+    List<ParsedTransaction> transactions, {
+    String? personId,
+    String? categoryId,
+  }) {
+    return db.transaction(() async {
+      final existing = {
+        for (final row in await db.select(db.actualTransactions).get())
+          if (row.importHash != null) row.importHash!,
+      };
+      var imported = 0;
+      var duplicates = 0;
+      for (final t in transactions) {
+        if (existing.contains(t.hash)) {
+          duplicates++;
+          continue;
+        }
+        existing.add(t.hash);
+        await saveActual(
+          date: t.date,
+          amount: t.amount,
+          categoryId: categoryId,
+          personId: personId,
+          note: t.text,
+          importHash: t.hash,
+        );
+        imported++;
+      }
+      return (imported: imported, duplicates: duplicates);
+    });
+  }
+
+  Future<List<CsvMapping>> loadCsvMappings() async {
+    final rows = await (db.select(db.appSettings)
+          ..where((t) => t.deletedAt.isNull() & t.id.like('csvMapping:%')))
+        .get();
+    return [
+      for (final r in rows)
+        if (CsvMapping.fromJson(r.value) case final m?) m,
+    ];
+  }
+
+  Future<void> saveCsvMapping(CsvMapping mapping) =>
+      setSetting('csvMapping:${mapping.name}', mapping.toJson());
+
+  // ---------------------------------------------------------------- Szenarien
+
+  Future<String> saveScenario({String? id, required String name}) async {
+    final now = _now();
+    if (id == null) {
+      final newIdValue = newId();
+      await db.into(db.scenarios).insert(ScenariosCompanion.insert(
+            id: newIdValue,
+            createdAt: now,
+            updatedAt: now,
+            name: name.trim(),
+          ));
+      return newIdValue;
+    }
+    await (db.update(db.scenarios)..where((t) => t.id.equals(id))).write(
+      ScenariosCompanion(name: Value(name.trim()), updatedAt: Value(now)),
+    );
+    return id;
+  }
+
+  Future<void> deleteScenario(String id) async {
+    await db.transaction(() async {
+      await _softDelete(db.scenarios, 'id', id);
+      await _softDelete(db.scenarioDeltas, 'scenario_id', id);
+    });
+  }
+
+  Future<String> addAdjustment(String scenarioId, ScenarioAdjustment adjustment) async {
+    final now = _now();
+    final (op, type, entity, value) = switch (adjustment) {
+      PositionAdjustment(:final positionId, :final from, :final to, :final amount) => (
+          'modify',
+          'position',
+          positionId,
+          {'from': from.index, 'to': to?.index, 'amount': amount.cents},
+        ),
+      IncomeAdjustment(:final streamId, :final from, :final to, :final amount) => (
+          'modify',
+          'income',
+          streamId,
+          {'from': from.index, 'to': to?.index, 'amount': amount.cents},
+        ),
+      SpecialToSavingsAdjustment(:final potId, :final personId) => (
+          'add',
+          'specialToSavings',
+          potId,
+          <String, Object?>{'personId': personId},
+        ),
+    };
+    final id = newId();
+    await db.into(db.scenarioDeltas).insert(ScenarioDeltasCompanion.insert(
+          id: id,
+          createdAt: now,
+          updatedAt: now,
+          scenarioId: scenarioId,
+          op: op,
+          entityType: type,
+          entityId: entity,
+          field: const Value('amount'),
+          valueJson: Value(jsonEncode(value)),
+        ));
+    return id;
+  }
+
+  Future<void> deleteAdjustment(String id) => _softDelete(db.scenarioDeltas, 'id', id);
 
   // ------------------------------------------------------------ Demo-Daten
 

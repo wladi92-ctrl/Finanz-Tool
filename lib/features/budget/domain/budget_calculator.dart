@@ -86,15 +86,28 @@ class BudgetCalculator {
       case PositionSource.savings:
         final pot = data.potForPosition(position.id);
         if (pot != null) return savingsRate(pot, month);
-      case PositionSource.manual:
       case PositionSource.gifts:
-        // TODO(phase3): Geschenke – max(Platzhalter, Summe der Anlässe).
+        return Money.max(_manualAmount(position, month), giftsInMonth(position, month));
+      case PositionSource.manual:
         break;
     }
+    return _manualAmount(position, month);
+  }
+
+  Money _manualAmount(Position position, YearMonth month) {
     final override = position.overrides[month];
     if (override != null) return override;
     if (!position.schedule.isDue(month)) return Money.zero;
     return position.scheduledAmount(month);
+  }
+
+  /// Summe der Geschenk-Anlässe im Monat, die zu dieser Position gehören.
+  /// Anlässe ohne Positionsbezug zählen zur ersten Geschenke-Position.
+  Money giftsInMonth(Position position, YearMonth month) {
+    final isDefault = data.giftsPosition?.id == position.id;
+    return Money.sum(data.gifts
+        .where((g) => g.month == month && (g.positionId == position.id || (isDefault && g.positionId == null)))
+        .map((g) => g.budget));
   }
 
   /// Betrag laut Grundregel, ohne Override dieses Monats.

@@ -1,9 +1,12 @@
 import '../../../core/domain/amount_change.dart';
 import '../../../core/money/money.dart';
 import '../../../core/time/year_month.dart';
+import '../../actuals/domain/actuals.dart';
 import '../../debts/domain/debt.dart';
+import '../../gifts/domain/gifts.dart';
 import '../../income/domain/income.dart';
 import '../../savings/domain/savings.dart';
+import '../../scenarios/domain/scenario.dart';
 import '../../split/domain/settlement_record.dart';
 import 'schedule.dart';
 
@@ -31,7 +34,7 @@ enum PositionSource {
   /// Sparrate aus den Sparphasen des verknüpften Topfs.
   savings,
 
-  /// TODO(phase3): Platzhalter bzw. Summe der Geschenk-Anlässe.
+  /// Platzhalterbetrag, mindestens aber die Summe der Geschenk-Anlässe im Monat.
   gifts;
 
   static PositionSource fromName(String name) =>
@@ -156,6 +159,9 @@ class BudgetData {
     this.debts = const [],
     this.pots = const [],
     this.settlements = const [],
+    this.gifts = const [],
+    this.actuals = const [],
+    this.scenarios = const [],
     this.settings = const BudgetSettings(),
     this.hasDemoData = false,
   });
@@ -169,6 +175,9 @@ class BudgetData {
   final List<Debt> debts;
   final List<SavingsPot> pots;
   final List<SettlementRecord> settlements;
+  final List<GiftOccasion> gifts;
+  final List<ActualTransaction> actuals;
+  final List<Scenario> scenarios;
   final BudgetSettings settings;
   final bool hasDemoData;
 
@@ -203,6 +212,13 @@ class BudgetData {
   SavingsPot? potForPosition(String positionId) {
     for (final p in pots) {
       if (p.positionId == positionId) return p;
+    }
+    return null;
+  }
+
+  Position? get giftsPosition {
+    for (final p in positions) {
+      if (p.source == PositionSource.gifts) return p;
     }
     return null;
   }
